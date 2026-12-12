@@ -11,6 +11,10 @@ struct PomoTrackApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = CounterStore()
 
+    init() {
+        PomodoroSettings.registerDefaults()
+    }
+
     var body: some Scene {
         Window("PomoTrack", id: "main") {
             ContentView()
@@ -23,6 +27,34 @@ struct PomoTrackApp: App {
             MenuBarContent().environmentObject(store)
         } label: {
             MenuBarLabel().environmentObject(store)
+        }
+
+        // A plain Window, not the Settings scene: openSettings fails silently when called
+        // from a MenuBarExtra menu (the window is created but never shown), while
+        // openWindow works there, as "Open PomoTrack" shows.
+        Window("Settings", id: SettingsView.windowID) {
+            SettingsView()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .commands {
+            // Keeps PomoTrack > Settings... and Cmd + , pointing at this window.
+            CommandGroup(replacing: .appSettings) {
+                OpenSettingsButton().keyboardShortcut(",")
+            }
+        }
+    }
+}
+
+/// Opens the Settings window and brings the app forward, so it never opens behind
+/// the frontmost app (the menu bar menu can be used while another app is in front).
+struct OpenSettingsButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Settings...") {
+            openWindow(id: SettingsView.windowID)
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 }
@@ -43,6 +75,9 @@ struct MenuBarLabel: View {
 struct MenuBarContent: View {
     @EnvironmentObject var store: CounterStore
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(PomodoroSettings.focusKey) private var focusMinutes = PomodoroSettings.defaultFocus
+
+    private var focus: Int { PomodoroSettings.clamp(focusMinutes, to: PomodoroSettings.focusRange) }
 
     var body: some View {
         if let c = store.activeCounter {
@@ -54,8 +89,8 @@ struct MenuBarContent: View {
             }
             Divider()
         }
-        Button("Start 25 min Pomodoro") {
-            let c = store.add(name: "Pomodoro", minutes: 25)
+        Button("Start \(focus) min Pomodoro") {
+            let c = store.add(name: "Pomodoro", minutes: focus)
             store.start(c.id)
             store.focusRequest = c.id
         }
@@ -63,6 +98,7 @@ struct MenuBarContent: View {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
+        OpenSettingsButton()
         Divider()
         Button("Quit PomoTrack") { NSApp.terminate(nil) }
     }
