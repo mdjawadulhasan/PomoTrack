@@ -6,6 +6,9 @@ struct ContentView: View {
     @State private var selection: UUID?
     @State private var showingNew = false
     @State private var confirmDeleteAll = false
+    @AppStorage(PomodoroSettings.focusKey) private var focusMinutes = PomodoroSettings.defaultFocus
+
+    private var focus: Int { PomodoroSettings.clamp(focusMinutes, to: PomodoroSettings.focusRange) }
 
     var body: some View {
         NavigationSplitView {
@@ -19,7 +22,7 @@ struct ContentView: View {
             .overlay {
                 if store.counters.isEmpty {
                     ContentUnavailableView("No counters yet", systemImage: "timer",
-                                           description: Text("Press + to create a 25 minute Pomodoro."))
+                                           description: Text("Press + to create a \(focus) minute Pomodoro."))
                 }
             }
             .toolbar {
@@ -37,8 +40,8 @@ struct ContentView: View {
                 ContentUnavailableView {
                     Label("Pick or create a counter", systemImage: "timer")
                 } actions: {
-                    Button("New 25 min Pomodoro") {
-                        selection = store.add(name: "Pomodoro", minutes: 25).id
+                    Button("New \(focus) min Pomodoro") {
+                        selection = store.add(name: "Pomodoro", minutes: focus).id
                     }
                 }
             }
@@ -60,7 +63,7 @@ struct ContentView: View {
             Text(store.deleteError ?? "")
         }
         .sheet(isPresented: $showingNew) {
-            NewCounterSheet { name, minutes in
+            NewCounterSheet(defaultMinutes: focus) { name, minutes in
                 selection = store.add(name: name, minutes: minutes).id
             }
         }
@@ -120,7 +123,12 @@ struct NewCounterSheet: View {
     var onCreate: (String, Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = "Pomodoro"
-    @State private var minutes = 25
+    @State private var minutes: Int
+
+    init(defaultMinutes: Int, onCreate: @escaping (String, Int) -> Void) {
+        self.onCreate = onCreate
+        _minutes = State(initialValue: defaultMinutes)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

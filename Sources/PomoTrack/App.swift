@@ -11,6 +11,10 @@ struct PomoTrackApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = CounterStore()
 
+    init() {
+        PomodoroSettings.registerDefaults()
+    }
+
     var body: some Scene {
         Window("PomoTrack", id: "main") {
             ContentView()
@@ -23,6 +27,10 @@ struct PomoTrackApp: App {
             MenuBarContent().environmentObject(store)
         } label: {
             MenuBarLabel().environmentObject(store)
+        }
+
+        Settings {
+            SettingsView()
         }
     }
 }
@@ -43,6 +51,10 @@ struct MenuBarLabel: View {
 struct MenuBarContent: View {
     @EnvironmentObject var store: CounterStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(PomodoroSettings.focusKey) private var focusMinutes = PomodoroSettings.defaultFocus
+
+    private var focus: Int { PomodoroSettings.clamp(focusMinutes, to: PomodoroSettings.focusRange) }
 
     var body: some View {
         if let c = store.activeCounter {
@@ -54,14 +66,19 @@ struct MenuBarContent: View {
             }
             Divider()
         }
-        Button("Start 25 min Pomodoro") {
-            let c = store.add(name: "Pomodoro", minutes: 25)
+        Button("Start \(focus) min Pomodoro") {
+            let c = store.add(name: "Pomodoro", minutes: focus)
             store.start(c.id)
             store.focusRequest = c.id
         }
         Button("Open PomoTrack") {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
+        }
+        Button("Settings...") {
+            // Bring the app forward, or Settings can open behind the frontmost app.
+            NSApp.activate(ignoringOtherApps: true)
+            openSettings()
         }
         Divider()
         Button("Quit PomoTrack") { NSApp.terminate(nil) }
