@@ -29,8 +29,32 @@ struct PomoTrackApp: App {
             MenuBarLabel().environmentObject(store)
         }
 
-        Settings {
+        // A plain Window, not the Settings scene: openSettings fails silently when called
+        // from a MenuBarExtra menu (the window is created but never shown), while
+        // openWindow works there, as "Open PomoTrack" shows.
+        Window("Settings", id: SettingsView.windowID) {
             SettingsView()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .commands {
+            // Keeps PomoTrack > Settings... and Cmd + , pointing at this window.
+            CommandGroup(replacing: .appSettings) {
+                OpenSettingsButton().keyboardShortcut(",")
+            }
+        }
+    }
+}
+
+/// Opens the Settings window and brings the app forward, so it never opens behind
+/// the frontmost app (the menu bar menu can be used while another app is in front).
+struct OpenSettingsButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Settings...") {
+            openWindow(id: SettingsView.windowID)
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 }
@@ -51,7 +75,6 @@ struct MenuBarLabel: View {
 struct MenuBarContent: View {
     @EnvironmentObject var store: CounterStore
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
     @AppStorage(PomodoroSettings.focusKey) private var focusMinutes = PomodoroSettings.defaultFocus
 
     private var focus: Int { PomodoroSettings.clamp(focusMinutes, to: PomodoroSettings.focusRange) }
@@ -75,11 +98,7 @@ struct MenuBarContent: View {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
-        Button("Settings...") {
-            // Bring the app forward, or Settings can open behind the frontmost app.
-            NSApp.activate(ignoringOtherApps: true)
-            openSettings()
-        }
+        OpenSettingsButton()
         Divider()
         Button("Quit PomoTrack") { NSApp.terminate(nil) }
     }

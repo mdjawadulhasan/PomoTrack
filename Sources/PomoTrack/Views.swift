@@ -3,6 +3,7 @@ import AppKit
 
 struct ContentView: View {
     @EnvironmentObject var store: CounterStore
+    @Environment(\.openWindow) private var openWindow
     @State private var selection: UUID?
     @State private var showingNew = false
     @State private var confirmDeleteAll = false
@@ -29,6 +30,12 @@ struct ContentView: View {
                 ToolbarItem {
                     Button { showingNew = true } label: { Label("New Counter", systemImage: "plus") }
                         .keyboardShortcut("n")
+                }
+                ToolbarItem {
+                    Button { openWindow(id: SettingsView.windowID) } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .help("Settings (Cmd + ,)")
                 }
             }
         } detail: {

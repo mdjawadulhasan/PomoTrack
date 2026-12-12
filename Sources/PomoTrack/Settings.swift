@@ -54,8 +54,10 @@ enum PomodoroSettings {
     }
 }
 
-/// PomoTrack > Settings (Cmd + ,).
+/// PomoTrack > Settings (Cmd + ,), the menu bar menu, or the gear in the main window.
 struct SettingsView: View {
+    static let windowID = "settings"
+
     @AppStorage(PomodoroSettings.focusKey) private var focusMinutes = PomodoroSettings.defaultFocus
     @AppStorage(PomodoroSettings.breakKey) private var breakMinutes = PomodoroSettings.defaultBreak
     @AppStorage(PomodoroSettings.autoStartBreakKey) private var autoStartBreak = PomodoroSettings.defaultAutoStartBreak
