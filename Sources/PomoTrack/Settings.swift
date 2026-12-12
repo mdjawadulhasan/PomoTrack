@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// Where settings are read from: UserDefaults in the app, a plain dictionary in tests.
+protocol SettingsSource {
+    func object(forKey key: String) -> Any?
+}
+
+extension UserDefaults: SettingsSource {}
+
 /// User-adjustable Pomodoro lengths. Stored in UserDefaults (the app's preferences file),
 /// apart from the timer files, and never hold usage data. Changes apply to new timers only.
 enum PomodoroSettings {
@@ -15,15 +22,15 @@ enum PomodoroSettings {
 
     /// Focus length in minutes. Missing or damaged values (e.g. from `defaults write`)
     /// fall back to the default or are clamped into range.
-    static func focusMinutes(_ d: UserDefaults = .standard) -> Int {
+    static func focusMinutes(_ d: any SettingsSource = UserDefaults.standard) -> Int {
         minutes(d, focusKey, fallback: defaultFocus, in: focusRange)
     }
 
-    static func breakMinutes(_ d: UserDefaults = .standard) -> Int {
+    static func breakMinutes(_ d: any SettingsSource = UserDefaults.standard) -> Int {
         minutes(d, breakKey, fallback: defaultBreak, in: breakRange)
     }
 
-    static func autoStartBreak(_ d: UserDefaults = .standard) -> Bool {
+    static func autoStartBreak(_ d: any SettingsSource = UserDefaults.standard) -> Bool {
         d.object(forKey: autoStartBreakKey) as? Bool ?? defaultAutoStartBreak
     }
 
@@ -41,7 +48,7 @@ enum PomodoroSettings {
     }
 
     /// Reads with object(forKey:), not integer(forKey:), which returns 0 for a missing key.
-    private static func minutes(_ d: UserDefaults, _ key: String, fallback: Int, in r: ClosedRange<Int>) -> Int {
+    private static func minutes(_ d: any SettingsSource, _ key: String, fallback: Int, in r: ClosedRange<Int>) -> Int {
         guard let m = d.object(forKey: key) as? Int else { return fallback }
         return clamp(m, to: r)
     }

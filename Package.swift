@@ -5,6 +5,7 @@ let package = Package(
     name: "PomoTrack",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "PomoTrack", path: "Sources/PomoTrack")
+        .executableTarget(name: "PomoTrack", path: "Sources/PomoTrack"),
+        .testTarget(name: "PomoTrackTests", dependencies: ["PomoTrack"], path: "Tests/PomoTrackTests"),
     ]
 )
