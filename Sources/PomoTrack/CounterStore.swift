@@ -82,12 +82,29 @@ final class CounterStore: ObservableObject {
         return c
     }
 
+    @discardableResult
+    func addStopwatch(name: String) -> Counter {
+        let c = Counter.stopwatch(name: Counter.cleanName(name) ?? "Stopwatch")
+        counters.insert(c, at: 0)
+        save(c)
+        return c
+    }
+
     func start(_ id: UUID) {
         // Only one counter runs at a time, since app/website tracking is global.
         for i in counters.indices where counters[i].state == .running && counters[i].id != id {
             pause(at: i)
         }
-        guard let i = index(id) else { return }
+        guard let i = index(id), counters[i].state != .running else { return }
+        if counters[i].isStopwatch {
+            // A stopped stopwatch continues from where it was stopped.
+            counters[i].state = .running
+            counters[i].runStartedAt = Date()
+            counters[i].finishedAt = nil
+            lastTick = Date()
+            save(counters[i])
+            return
+        }
         if counters[i].state == .finished { resetFields(at: i) }
         counters[i].state = .running
         counters[i].endDate = Date().addingTimeInterval(counters[i].storedRemaining)
@@ -100,8 +117,15 @@ final class CounterStore: ObservableObject {
         pause(at: i)
     }
 
+    /// Ends a stopwatch session. It can be continued later with start.
+    func stop(_ id: UUID) {
+        guard let i = index(id), counters[i].isStopwatch, counters[i].state != .finished else { return }
+        stopStopwatch(at: i)
+    }
+
+    /// Timers only: a stopwatch's count stays tied to the usage recorded with it.
     func reset(_ id: UUID) {
-        guard let i = index(id) else { return }
+        guard let i = index(id), !counters[i].isStopwatch else { return }
         resetFields(at: i)
         save(counters[i])
     }
@@ -122,6 +146,18 @@ final class CounterStore: ObservableObject {
         duplicateFiles[id] = nil
         removeNotifications([id.uuidString])
         return true
+    }
+
+    /// Deletes several counters. Stops at the first failure (see `delete`).
+    /// Returns the ids that were deleted.
+    @discardableResult
+    func delete(_ ids: Set<UUID>) -> Set<UUID> {
+        var done: Set<UUID> = []
+        for id in ids {
+            guard delete(id) else { break }
+            done.insert(id)
+        }
+        return done
     }
 
     func deleteUnreadableFiles() {
@@ -179,7 +215,13 @@ final class CounterStore: ObservableObject {
         guard let i = counters.firstIndex(where: { $0.state == .running }) else { return }
         counters[i].record(sampler.sample(), seconds: dt)
 
-        if counters[i].remaining(at: t) <= 0 {
+        if counters[i].isStopwatch {
+            // Fmt.secondsRange caps every stored time, so stop there rather than show a frozen clock.
+            if counters[i].elapsed(at: t) >= Fmt.secondsRange.upperBound {
+                stopStopwatch(at: i)
+                return
+            }
+        } else if counters[i].remaining(at: t) <= 0 {
             finish(at: i)
             return
         }
@@ -200,7 +242,23 @@ final class CounterStore: ObservableObject {
         notifyFinished(counters[i])
     }
 
+    private func stopStopwatch(at i: Int) {
+        let t = Date()
+        counters[i].elapsedBeforeRun = counters[i].elapsed(at: t)
+        counters[i].runStartedAt = nil
+        counters[i].state = .finished
+        counters[i].finishedAt = t
+        save(counters[i])
+    }
+
     private func pause(at i: Int) {
+        if counters[i].isStopwatch {
+            counters[i].elapsedBeforeRun = counters[i].elapsed(at: Date())
+            counters[i].runStartedAt = nil
+            counters[i].state = .paused
+            save(counters[i])
+            return
+        }
         counters[i].storedRemaining = counters[i].remaining(at: Date())
         counters[i].state = .paused
         counters[i].endDate = nil
@@ -265,7 +323,7 @@ final class CounterStore: ObservableObject {
         unreadableFiles = unreadable
 
         // A counter that was running when the app quit: finish it if its time passed.
-        for i in counters.indices where counters[i].state == .running {
+        for i in counters.indices where counters[i].state == .running && !counters[i].isStopwatch {
             if counters[i].remaining(at: Date()) <= 0 {
                 counters[i].state = .finished
                 counters[i].storedRemaining = 0

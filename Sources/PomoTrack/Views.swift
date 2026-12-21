@@ -4,9 +4,12 @@ import AppKit
 struct ContentView: View {
     @EnvironmentObject var store: CounterStore
     @Environment(\.openWindow) private var openWindow
-    @State private var selection: UUID?
+    /// Several rows can be selected (Cmd or Shift click) to delete them together.
+    @State private var selection: Set<UUID> = []
     @State private var showingNew = false
     @State private var confirmDeleteAll = false
+    /// Counters waiting for the user to confirm deletion.
+    @State private var pendingDelete: Set<UUID> = []
     @AppStorage(PomodoroSettings.focusKey) private var focusMinutes = PomodoroSettings.defaultFocus
 
     private var focus: Int { PomodoroSettings.clamp(focusMinutes, to: PomodoroSettings.focusRange) }
@@ -18,6 +21,16 @@ struct ContentView: View {
                     CounterRow(counter: c, now: store.now).tag(c.id)
                 }
             }
+            // Right click a row, or a selection of rows, to delete it.
+            .contextMenu(forSelectionType: UUID.self) { ids in
+                if !ids.isEmpty {
+                    Button(ids.count == 1 ? "Delete..." : "Delete \(ids.count) Counters...", role: .destructive) {
+                        pendingDelete = ids
+                    }
+                }
+            }
+            // Delete key, or Edit > Delete, removes the selected rows.
+            .onDeleteCommand { if !selection.isEmpty { pendingDelete = selection } }
             .navigationSplitViewColumnWidth(min: 230, ideal: 270)
             .safeAreaInset(edge: .bottom) { dataControls }
             .overlay {
@@ -39,16 +52,28 @@ struct ContentView: View {
                 }
             }
         } detail: {
-            if let id = selection, store.counter(id) != nil {
+            if selection.count == 1, let id = selection.first, store.counter(id) != nil {
                 CounterDetailView(counterID: id) { deletedID in
-                    if selection == deletedID { selection = store.counters.first?.id }
+                    selection.remove(deletedID)
+                    if selection.isEmpty, let first = store.counters.first?.id { selection = [first] }
+                }
+            } else if selection.count > 1 {
+                ContentUnavailableView {
+                    Label("\(selection.count) counters selected", systemImage: "checklist")
+                } description: {
+                    Text("Press Delete, or right click, to delete them.")
+                } actions: {
+                    Button("Delete \(selection.count) Counters...", role: .destructive) { pendingDelete = selection }
                 }
             } else {
                 ContentUnavailableView {
                     Label("Pick or create a counter", systemImage: "timer")
                 } actions: {
                     Button("New \(focus) min Pomodoro") {
-                        selection = store.add(name: "Pomodoro", minutes: focus).id
+                        selection = [store.add(name: "Pomodoro", minutes: focus).id]
+                    }
+                    Button("New Stopwatch") {
+                        selection = [store.addStopwatch(name: "Stopwatch").id]
                     }
                 }
             }
@@ -56,10 +81,23 @@ struct ContentView: View {
         .confirmationDialog("Delete all usage data?", isPresented: $confirmDeleteAll) {
             Button("Delete All Counters and Data", role: .destructive) {
                 store.deleteAllData()
-                selection = nil
+                selection = []
             }
         } message: {
             Text("This permanently deletes every counter and every file in the PomoTrack data folder.")
+        }
+        .confirmationDialog(deleteTitle, isPresented: Binding(
+            get: { !pendingDelete.isEmpty },
+            set: { if !$0 { pendingDelete = [] } })
+        ) {
+            Button(pendingDelete.count == 1 ? "Delete Counter and Usage Data" : "Delete \(pendingDelete.count) Counters and Usage Data",
+                   role: .destructive) {
+                let deleted = store.delete(pendingDelete)
+                selection.subtract(deleted)
+                pendingDelete = []
+            }
+        } message: {
+            Text("This permanently deletes the app and website usage recorded for \(pendingDelete.count == 1 ? "it" : "them").")
         }
         .alert("Delete failed", isPresented: Binding(
             get: { store.deleteError != nil },
@@ -70,14 +108,24 @@ struct ContentView: View {
             Text(store.deleteError ?? "")
         }
         .sheet(isPresented: $showingNew) {
-            NewCounterSheet(defaultMinutes: focus) { name, minutes in
-                selection = store.add(name: name, minutes: minutes).id
+            NewCounterSheet(defaultMinutes: focus) { name, kind, minutes in
+                let c = kind == .stopwatch ? store.addStopwatch(name: name) : store.add(name: name, minutes: minutes)
+                selection = [c.id]
             }
         }
-        .onAppear { if selection == nil { selection = store.activeCounter?.id ?? store.counters.first?.id } }
-        .onChange(of: store.focusRequest) { _, id in
-            if let id { selection = id; store.focusRequest = nil }
+        .onAppear {
+            if selection.isEmpty, let id = store.activeCounter?.id ?? store.counters.first?.id { selection = [id] }
         }
+        .onChange(of: store.focusRequest) { _, id in
+            if let id { selection = [id]; store.focusRequest = nil }
+        }
+    }
+
+    private var deleteTitle: String {
+        if pendingDelete.count == 1, let id = pendingDelete.first, let c = store.counter(id) {
+            return "Delete \"\(c.name)\"?"
+        }
+        return "Delete \(pendingDelete.count) counters?"
     }
 }
 
@@ -107,16 +155,22 @@ struct CounterRow: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(counter.name).font(.headline).lineLimit(1)
-                Text("\(Fmt.duration(counter.duration)) · \(counter.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    if counter.isStopwatch { Image(systemName: "stopwatch") }
+                    Text("\(counter.isStopwatch ? "Stopwatch" : Fmt.duration(counter.duration)) · \(counter.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             switch counter.state {
             case .running:
-                Text(Fmt.clock(counter.remaining(at: now))).monospacedDigit().foregroundStyle(.tint)
+                Text(counter.clockText(at: now)).monospacedDigit().foregroundStyle(.tint)
             case .paused:
-                Text(Fmt.clock(counter.remaining(at: now))).monospacedDigit().foregroundStyle(.orange)
+                Text(counter.clockText(at: now)).monospacedDigit().foregroundStyle(.orange)
             case .finished:
+                if counter.isStopwatch {
+                    Text(counter.clockText(at: now)).monospacedDigit().foregroundStyle(.secondary)
+                }
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             case .idle:
                 EmptyView()
@@ -127,12 +181,13 @@ struct CounterRow: View {
 }
 
 struct NewCounterSheet: View {
-    var onCreate: (String, Int) -> Void
+    var onCreate: (String, CounterKind, Int) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var kind: CounterKind = .timer
     @State private var name = "Pomodoro"
     @State private var minutes: Int
 
-    init(defaultMinutes: Int, onCreate: @escaping (String, Int) -> Void) {
+    init(defaultMinutes: Int, onCreate: @escaping (String, CounterKind, Int) -> Void) {
         self.onCreate = onCreate
         _minutes = State(initialValue: defaultMinutes)
     }
@@ -140,25 +195,41 @@ struct NewCounterSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("New Counter").font(.title2.bold())
-            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
-            HStack {
-                Text("Minutes")
-                TextField("", value: $minutes, format: .number)
-                    .frame(width: 70).textFieldStyle(.roundedBorder)
-                Stepper("", value: $minutes, in: Counter.minuteRange).labelsHidden()
+            Picker("Type", selection: $kind) {
+                Text("Timer").tag(CounterKind.timer)
+                Text("Stopwatch").tag(CounterKind.stopwatch)
             }
-            HStack {
-                ForEach([5, 15, 25, 50, 90], id: \.self) { m in
-                    Button("\(m)m") { minutes = m }
-                        .buttonStyle(.bordered)
-                        .tint(minutes == m ? .accentColor : nil)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .onChange(of: kind) { _, k in
+                // Swap the suggested name unless the user typed their own.
+                if name == "Pomodoro" || name == "Stopwatch" { name = k == .stopwatch ? "Stopwatch" : "Pomodoro" }
+            }
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+            if kind == .timer {
+                HStack {
+                    Text("Minutes")
+                    TextField("", value: $minutes, format: .number)
+                        .frame(width: 70).textFieldStyle(.roundedBorder)
+                    Stepper("", value: $minutes, in: Counter.minuteRange).labelsHidden()
                 }
+                HStack {
+                    ForEach([5, 15, 25, 50, 90], id: \.self) { m in
+                        Button("\(m)m") { minutes = m }
+                            .buttonStyle(.bordered)
+                            .tint(minutes == m ? .accentColor : nil)
+                    }
+                }
+            } else {
+                Text("Counts up from zero. Start, pause and stop it whenever you like. App and website usage is tracked while it runs.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create") {
-                    onCreate(name, minutes)
+                    onCreate(name, kind, PomodoroSettings.clamp(minutes, to: Counter.minuteRange))
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -208,7 +279,7 @@ struct CounterDetailView: View {
                 TextField("Name", text: Binding(get: { c.name }, set: { store.rename(c.id, to: $0) }))
                     .font(.largeTitle.bold())
                     .textFieldStyle(.plain)
-                Text("Created \(c.createdAt.formatted(date: .long, time: .shortened))\(c.finishedAt.map { " · Finished \($0.formatted(date: .omitted, time: .shortened))" } ?? "")")
+                Text("Created \(c.createdAt.formatted(date: .long, time: .shortened))\(c.finishedAt.map { " · \(c.isStopwatch ? "Stopped" : "Finished") \($0.formatted(date: .omitted, time: .shortened))" } ?? "")")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -229,35 +300,64 @@ struct CounterDetailView: View {
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 1), value: c.progress(at: store.now))
                 VStack(spacing: 4) {
-                    Text(Fmt.clock(c.remaining(at: store.now)))
+                    Text(c.clockText(at: store.now))
                         .font(.system(size: 44, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                    Text(c.state.label).font(.callout).foregroundStyle(.secondary)
+                    Text(c.isStopwatch && c.state == .finished ? "Stopped" : c.state.label)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
             .frame(width: 220, height: 220)
 
-            VStack(alignment: .leading, spacing: 12) {
-                switch c.state {
-                case .running:
-                    Button { store.pause(c.id) } label: { Label("Pause", systemImage: "pause.fill").frame(width: 120) }
-                        .controlSize(.large).buttonStyle(.borderedProminent)
-                case .paused:
-                    Button { store.start(c.id) } label: { Label("Resume", systemImage: "play.fill").frame(width: 120) }
-                        .controlSize(.large).buttonStyle(.borderedProminent)
-                case .idle:
-                    Button { store.start(c.id) } label: { Label("Start", systemImage: "play.fill").frame(width: 120) }
-                        .controlSize(.large).buttonStyle(.borderedProminent)
-                case .finished:
-                    Button { store.start(c.id) } label: { Label("Restart", systemImage: "arrow.clockwise").frame(width: 120) }
-                        .controlSize(.large).buttonStyle(.borderedProminent)
-                }
-                Button { store.reset(c.id) } label: { Label("Reset Timer", systemImage: "gobackward").frame(width: 120) }
-                    .controlSize(.large)
-                    .disabled(c.state == .idle)
-                Text("Usage is tracked only while this counter is running.\nReset keeps the recorded usage.")
-                    .font(.caption).foregroundStyle(.secondary)
+            if c.isStopwatch { stopwatchControls(c) } else { timerControls(c) }
+        }
+    }
+
+    private func stopwatchControls(_ c: Counter) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch c.state {
+            case .running:
+                Button { store.pause(c.id) } label: { Label("Pause", systemImage: "pause.fill").frame(width: 120) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+            case .paused:
+                Button { store.start(c.id) } label: { Label("Resume", systemImage: "play.fill").frame(width: 120) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+            case .idle:
+                Button { store.start(c.id) } label: { Label("Start", systemImage: "play.fill").frame(width: 120) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+            case .finished:
+                Button { store.start(c.id) } label: { Label("Continue", systemImage: "play.fill").frame(width: 120) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
             }
+            Button { store.stop(c.id) } label: { Label("Stop", systemImage: "stop.fill").frame(width: 120) }
+                .controlSize(.large)
+                .disabled(c.state == .idle || c.state == .finished)
+            Text("Usage is tracked only while this stopwatch is running.\nStop ends the session; Continue picks it up again.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func timerControls(_ c: Counter) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch c.state {
+            case .running:
+                Button { store.pause(c.id) } label: { Label("Pause", systemImage: "pause.fill").frame(width: 120) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+            case .paused:
+                Button { store.start(c.id) } label: { Label("Resume", systemImage: "play.fill").frame(width: 120) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+            case .idle:
+                Button { store.start(c.id) } label: { Label("Start", systemImage: "play.fill").frame(width: 120) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+            case .finished:
+                Button { store.start(c.id) } label: { Label("Restart", systemImage: "arrow.clockwise").frame(width: 120) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+            }
+            Button { store.reset(c.id) } label: { Label("Reset Timer", systemImage: "gobackward").frame(width: 120) }
+                .controlSize(.large)
+                .disabled(c.state == .idle)
+            Text("Usage is tracked only while this counter is running.\nReset keeps the recorded usage.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

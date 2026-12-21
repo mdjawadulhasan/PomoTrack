@@ -4,6 +4,11 @@ enum CounterState: String, Codable {
     case idle, running, paused, finished
 }
 
+/// A timer counts down from a set length; a stopwatch counts up until the user stops it.
+enum CounterKind: String, Codable, CaseIterable {
+    case timer, stopwatch
+}
+
 struct AppUsage: Codable, Identifiable, Hashable {
     var id: String { bundleID }
     var bundleID: String
@@ -76,6 +81,13 @@ struct Counter: Codable, Identifiable, Hashable {
     var endDate: Date?
     var finishedAt: Date?
 
+    /// Missing in files written before stopwatches existed: those are timers.
+    var kind: CounterKind?
+    /// Stopwatch only: time counted before the current run.
+    var elapsedBeforeRun: TimeInterval?
+    /// Stopwatch only: wall clock start of the current run (keeps the count right across sleep).
+    var runStartedAt: Date?
+
     var apps: [String: AppUsage] = [:]
     var sites: [String: SiteUsage] = [:]
     var idleSeconds: Double = 0
@@ -100,15 +112,35 @@ struct Counter: Codable, Identifiable, Hashable {
         self.storedRemaining = duration
     }
 
+    /// A counter with no set length that runs until stopped.
+    static func stopwatch(name: String) -> Counter {
+        var c = Counter(name: name, duration: durationRange.lowerBound)
+        c.kind = .stopwatch
+        c.elapsedBeforeRun = 0
+        return c
+    }
+
+    var isStopwatch: Bool { kind == .stopwatch }
+
     /// Repairs impossible values from a damaged or edited file, so it can never crash the app.
     mutating func sanitize(now: Date = Date()) {
-        name = Self.cleanName(name) ?? "Pomodoro"
+        name = Self.cleanName(name) ?? (isStopwatch ? "Stopwatch" : "Pomodoro")
         duration = duration.clamped(to: Self.durationRange)
         storedRemaining = storedRemaining.clamped(to: 0...duration)
-        if let end = endDate, !(end.timeIntervalSince(now) <= duration) {
-            endDate = now.addingTimeInterval(duration)
+        if isStopwatch {
+            endDate = nil
+            elapsedBeforeRun = (elapsedBeforeRun ?? 0).clamped(to: Fmt.secondsRange)
+            if let s = runStartedAt, s > now { runStartedAt = now }
+            if state != .running { runStartedAt = nil }
+            if state == .running, runStartedAt == nil { state = .paused }
+        } else {
+            elapsedBeforeRun = nil
+            runStartedAt = nil
+            if let end = endDate, !(end.timeIntervalSince(now) <= duration) {
+                endDate = now.addingTimeInterval(duration)
+            }
+            if state == .running, endDate == nil { state = .paused }
         }
-        if state == .running, endDate == nil { state = .paused }
         idleSeconds = idleSeconds.clamped(to: Fmt.secondsRange)
         privateBrowsingSeconds = privateBrowsingSeconds.clamped(to: Fmt.secondsRange)
         for k in apps.keys { apps[k]!.seconds = apps[k]!.seconds.clamped(to: Fmt.secondsRange) }
@@ -125,7 +157,21 @@ struct Counter: Codable, Identifiable, Hashable {
         return storedRemaining
     }
 
+    /// Stopwatch: time counted so far, including the current run.
+    func elapsed(at now: Date) -> TimeInterval {
+        var e = elapsedBeforeRun ?? 0
+        if state == .running, let s = runStartedAt { e += max(0, now.timeIntervalSince(s)) }
+        return e.clamped(to: Fmt.secondsRange)
+    }
+
+    /// What the clock shows: time left for a timer, time counted for a stopwatch.
+    func clockText(at now: Date) -> String {
+        isStopwatch ? Fmt.clock(elapsed(at: now), roundUp: false) : Fmt.clock(remaining(at: now))
+    }
+
+    /// Ring fill. A stopwatch has no end, so its ring is empty until started, then full.
     func progress(at now: Date) -> Double {
+        if isStopwatch { return state == .idle ? 0 : 1 }
         guard duration > 0 else { return 1 }
         return 1 - remaining(at: now) / duration
     }
@@ -174,9 +220,10 @@ enum Fmt {
     /// Any time value shown or stored is kept in this range (about 115 days max).
     static let secondsRange: ClosedRange<Double> = 0...10_000_000
 
-    /// Countdown clock, e.g. 25:00 or 1:05:00.
-    static func clock(_ t: TimeInterval) -> String {
-        let s = Int(t.clamped(to: secondsRange).rounded(.up))
+    /// Clock, e.g. 25:00 or 1:05:00. A countdown rounds up (shows 00:01 until it ends);
+    /// a stopwatch rounds down (shows 00:00 for its first second).
+    static func clock(_ t: TimeInterval, roundUp: Bool = true) -> String {
+        let s = Int(t.clamped(to: secondsRange).rounded(roundUp ? .up : .down))
         let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%02d:%02d", m, sec)
     }

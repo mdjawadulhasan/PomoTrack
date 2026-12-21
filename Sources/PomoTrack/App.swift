@@ -64,8 +64,8 @@ struct MenuBarLabel: View {
 
     var body: some View {
         if let c = store.activeCounter {
-            Image(systemName: c.state == .running ? "timer" : "pause.circle")
-            Text(Fmt.clock(c.remaining(at: store.now))).monospacedDigit()
+            Image(systemName: c.state != .running ? "pause.circle" : c.isStopwatch ? "stopwatch" : "timer")
+            Text(c.clockText(at: store.now)).monospacedDigit()
         } else {
             Image(systemName: "timer")
         }
@@ -81,16 +81,24 @@ struct MenuBarContent: View {
 
     var body: some View {
         if let c = store.activeCounter {
-            Text("\(c.name): \(Fmt.clock(c.remaining(at: store.now)))")
+            Text("\(c.name): \(c.clockText(at: store.now))")
             if c.state == .running {
                 Button("Pause") { store.pause(c.id) }
             } else {
                 Button("Resume") { store.start(c.id) }
             }
+            if c.isStopwatch {
+                Button("Stop") { store.stop(c.id) }
+            }
             Divider()
         }
         Button("Start \(focus) min Pomodoro") {
             let c = store.add(name: "Pomodoro", minutes: focus)
+            store.start(c.id)
+            store.focusRequest = c.id
+        }
+        Button("Start Stopwatch") {
+            let c = store.addStopwatch(name: "Stopwatch")
             store.start(c.id)
             store.focusRequest = c.id
         }

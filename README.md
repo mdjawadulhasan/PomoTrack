@@ -14,6 +14,8 @@ Everything stays on your Mac. Nothing is sent anywhere.
 
 - Runs a 25 minute Pomodoro by default.
 - Runs any countdown from 1 to 600 minutes.
+- Runs a stopwatch that counts up until you stop it, with the same app and website tracking.
+- Deletes one counter or several at once: select them in the sidebar and press Delete, or right click.
 - Shows the time left in the menu bar.
 - Records the apps you use while a timer runs.
 - Records the websites you visit while a timer runs.
